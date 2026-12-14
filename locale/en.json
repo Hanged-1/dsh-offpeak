@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Peak pause",
+    "description": "Controls when an enabled session may start DeepSeek model requests: new calls wait during peak windows, then continue unchanged off-peak. The per-session switch sits in the composer toolbar. The plugin page sets the master switch, the default for new sessions, and the schedule source. It can follow dsh-cost-meter peak windows and holidays or use the built-in official schedule."
+  }
+}

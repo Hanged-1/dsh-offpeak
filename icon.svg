@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <clipPath id="offp-left"><rect x="4" y="4" width="14" height="28"/></clipPath>
+    <clipPath id="offp-right"><rect x="18" y="4" width="14" height="28"/></clipPath>
+  </defs>
+  <circle cx="18" cy="18" r="14" fill="#c98536" clip-path="url(#offp-left)"/>
+  <circle cx="18" cy="18" r="14" fill="#2d8a7a" clip-path="url(#offp-right)"/>
+  <rect x="11.2" y="13" width="2.5" height="10" rx="1.1" fill="#fff"/>
+  <rect x="15.2" y="13" width="2.5" height="10" rx="1.1" fill="#fff"/>
+  <path d="M21.8 13.2 27.4 18l-5.6 4.8z" fill="#fff"/>
+  <circle cx="18" cy="18" r="14" fill="none" stroke="#334550" stroke-opacity=".3" stroke-width=".8"/>
+</svg>

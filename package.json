@@ -1,0 +1,59 @@
+{
+  "name": "dsh-offpeak",
+  "version": "0.1.0",
+  "private": true,
+  "description": "峰停谷续：按会话控制只在 DeepSeek 谷时发出模型请求，峰时等待、谷时自动继续。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": "^0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "off-peak",
+    "peak",
+    "scheduling"
+  ],
+  "license": "MIT",
+  "author": "Hanged-1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hanged-1/dsh-offpeak.git"
+  },
+  "homepage": "https://github.com/Hanged-1/dsh-offpeak#readme",
+  "bugs": {
+    "url": "https://github.com/Hanged-1/dsh-offpeak/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}
