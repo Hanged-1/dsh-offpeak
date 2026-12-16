@@ -2,6 +2,8 @@
 
 给每个会话一个“峰停谷续”开关。开关打开时，DeepSeek 官方路由的**新模型调用**在峰时被挂起，不会发出请求；到达谷时后用原请求、原上下文、原取消信号自动继续。
 
+更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 安装与入口
 
 把 `https://github.com/Hanged-1/dsh-offpeak` 作为插件源安装到自己的 DSH profile 并启用。命令行安装示例（profile 名按你的环境替换）：
