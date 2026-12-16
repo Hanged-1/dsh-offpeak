@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
       waitingTitle: '峰时等待中，下一次放行：',
       valleyTitle: '当前谷时，模型调用正常放行',
       peakWarmupTitle: '即将进入峰时，新模型调用会等待',
+      flatModel: '当前模型不按峰谷计费，调用直接放行',
       masterOff: '全局总开关未开启，峰停谷续暂不生效',
       inherited: '这是子会话：开关跟随所属顶层会话',
       waitingSuffix: ' 个调用等待中',
@@ -63,6 +64,7 @@ window.__ModuleLoader__.load({
       statusDisabled: '未开启',
       statusValley: '谷时 · 已开启',
       statusPeak: '峰时 · 已开启',
+      statusFlat: '不按峰谷计费 · 已开启',
       statusWaiting: '峰时等待至 ',
       statusWarmup: '即将峰时 · 已开启',
       statusUnavailable: '规则不可用 · 放行',
@@ -92,6 +94,7 @@ window.__ModuleLoader__.load({
       waitingTitle: 'Waiting for off-peak; next release: ',
       valleyTitle: 'Off-peak now; model calls pass through',
       peakWarmupTitle: 'Peak is about to start; new model calls will wait',
+      flatModel: 'The current model is flat priced; calls pass through',
       masterOff: 'The master switch is off; peak pause has no effect',
       inherited: 'This is a subagent session; its switch belongs to the top-level session',
       waitingSuffix: ' call(s) waiting',
@@ -140,6 +143,7 @@ window.__ModuleLoader__.load({
       statusDisabled: 'Off',
       statusValley: 'Off-peak · on',
       statusPeak: 'Peak · on',
+      statusFlat: 'Flat priced · on',
       statusWaiting: 'Peak wait until ',
       statusWarmup: 'Peak soon · on',
       statusUnavailable: 'Rule unavailable · pass through',
@@ -290,7 +294,8 @@ window.__ModuleLoader__.load({
         return parts.join('\n')
       }
       parts.push(t('on'))
-      if (snapshot.policy?.blockedNow) parts.push(t('waitingTitle') + formatTime(snapshot.policy.nextChangeAt))
+      if (snapshot.policy?.peakBilled === false) parts.push(t('flatModel'))
+      else if (snapshot.policy?.blockedNow) parts.push(t('waitingTitle') + formatTime(snapshot.policy.nextChangeAt))
       else if (snapshot.policy?.phase === 'peak') parts.push(t('peakWarmupTitle'))
       else if (snapshot.policy?.known) parts.push(t('valleyTitle'))
       else parts.push(t('unavailableNote'))
@@ -307,7 +312,9 @@ window.__ModuleLoader__.load({
       const policy = snapshot.policy
       if (!policy || policy.status !== 'ok' || !policy.known) return t('statusUnavailable')
       let text
-      if (policy.blockedNow) {
+      if (policy.peakBilled === false) {
+        text = t('statusFlat')
+      } else if (policy.blockedNow) {
         text = policy.phase === 'valley'
           ? t('statusWarmup')
           : t('statusWaiting') + formatTime(policy.nextChangeAt)

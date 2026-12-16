@@ -114,3 +114,98 @@ test('provider and model peak schedule overrides inherit conservatively', () => 
   const modelOverride = policyFromCostMeterState(state, 'deepseek-official', 'special-model')
   assert.equal(isPeakAt(modelOverride.schedule, at('2026-09-25T09:30:00+08:00')), true)
 })
+
+test('OpenCode Go utc-peak models use UTC weekday windows without the mainland holiday exception', () => {
+  const state = {
+    config: {
+      peakEnabled: true,
+      peakWindows: [{ start: 1, end: 4 }, { start: 6, end: 10 }],
+      peakHolidays: ['2026-09-25'],
+      peakEffectiveAt: '2026-08-17T00:00:00+08:00',
+      prices: {
+        providers: {
+          'opencode-go': {
+            models: {
+              'deepseek-v4.1-flash': {
+                billingMode: 'utc-peak',
+                peak: { cacheMiss: 0.3, cacheHit: 0.006, output: 1.2 },
+                offPeak: { cacheMiss: 0.15, cacheHit: 0.003, output: 0.6 },
+              },
+              'glm-5.3': { billingMode: 'flat', input: 1.4, output: 4.4 },
+            },
+          },
+        },
+      },
+    },
+  }
+
+  const go = policyFromCostMeterState(state, 'opencode-go', 'deepseek-v4.1-flash')
+  assert.equal(go.status, 'ok')
+  assert.equal(go.schedule.kind, 'utc-weekdays')
+  assert.equal(go.peakBilled, true)
+  // 2026-09-25 is a mainland-holiday Friday: DeepSeek official is off-peak
+  // all day, but OpenCode Go keeps its weekday UTC peak windows.
+  assert.equal(isPeakAt(go.schedule, at('2026-09-25T10:00:00+08:00')), true)
+  assert.equal(isPeakAt(go.schedule, at('2026-09-25T12:30:00+08:00')), false)
+  assert.equal(isPeakAt(go.schedule, at('2026-09-26T10:00:00+08:00')), false)
+
+  assert.equal(policyFromCostMeterState(state, 'opencode-go', 'glm-5.3').peakBilled, false)
+
+  const official = policyFromCostMeterState(state)
+  assert.equal(official.schedule.kind, 'deepseek')
+  assert.equal(isPeakAt(official.schedule, at('2026-09-25T10:00:00+08:00')), false)
+})
+
+test('utc-peak keeps its fixed UTC windows when the editable DeepSeek windows or effective date differ', () => {
+  const state = {
+    config: {
+      peakEnabled: true,
+      // Someone changed the global rule for direct DeepSeek; dsh-cost-meter's
+      // utc-peak branch deliberately ignores this and these holiday dates.
+      peakWindows: [{ start: 2, end: 3 }],
+      peakHolidays: ['2026-09-25'],
+      peakEffectiveAt: '2027-01-01T00:00:00Z',
+      prices: {
+        providers: {
+          'opencode-go': {
+            models: {
+              'deepseek-v4.1-flash': { billingMode: 'utc-peak' },
+            },
+          },
+        },
+      },
+    },
+  }
+  const policy = policyFromCostMeterState(state, 'opencode-go', 'deepseek-v4.1-flash')
+  assert.equal(policy.status, 'ok')
+  assert.deepEqual(policy.schedule.windows, [{ start: 1, end: 4 }, { start: 6, end: 10 }])
+  assert.equal(policy.schedule.effectiveAtMs, undefined)
+  assert.equal(isPeakAt(policy.schedule, at('2026-09-25T10:00:00+08:00')), true)
+  assert.equal(isPeakAt(policy.schedule, at('2026-12-17T09:30:00+08:00')), true)
+})
+
+test('an explicit per-model peak schedule still overrides a utc-peak model', () => {
+  const state = {
+    config: {
+      peakEnabled: true,
+      peakWindows: [{ start: 1, end: 4 }],
+      peakHolidays: [],
+      prices: {
+        providers: {
+          'opencode-go': {
+            models: {
+              'deepseek-v4.1-flash': {
+                billingMode: 'utc-peak',
+                peakWindows: [{ start: 2, end: 3 }],
+              },
+            },
+          },
+        },
+      },
+    },
+  }
+  const policy = policyFromCostMeterState(state, 'opencode-go', 'deepseek-v4.1-flash')
+  assert.deepEqual(policy.schedule.windows, [{ start: 2, end: 3 }])
+  assert.equal(isPeakAt(policy.schedule, at('2026-12-17T09:30:00+08:00')), false)
+  assert.equal(isPeakAt(policy.schedule, at('2026-12-17T10:30:00+08:00')), true)
+})

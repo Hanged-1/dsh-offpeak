@@ -14,13 +14,14 @@ function tempState() {
   return { dir, file: path.join(dir, 'state.json') }
 }
 
-function makeRuntime(t, { now = PEAK, costMeter } = {}) {
+function makeRuntime(t, { now = PEAK, costMeter, agents } = {}) {
   const temp = tempState()
   t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }))
   const clock = { now }
   const ctx = {
     logger: { info() {}, warn() {}, error() {} },
     get(name) { return name === 'costMeter' ? costMeter : undefined },
+    agents,
   }
   const runtime = new OffpeakRuntime(ctx, {}, { statePath: temp.file, now: () => clock.now })
   t.after(() => runtime.dispose())
@@ -210,4 +211,127 @@ test('disposing while a call waits releases it instead of stranding the caller',
   runtime.dispose()
   await pending
   assert.equal(state.calls, 1)
+})
+
+test('opencode-go peak-billed models use their utc-peak rule while flat models pass through', async (t) => {
+  const holidayPeak = Date.parse('2026-09-25T10:00:00+08:00')
+  const costState = {
+    config: {
+      peakEnabled: true,
+      peakWindows: [{ start: 1, end: 4 }, { start: 6, end: 10 }],
+      peakHolidays: ['2026-09-25'],
+      peakEffectiveAt: '2026-08-17T00:00:00+08:00',
+      prices: {
+        providers: {
+          'opencode-go': {
+            models: {
+              'deepseek-v4.1-flash': {
+                billingMode: 'utc-peak',
+                peak: { cacheMiss: 0.3, cacheHit: 0.006, output: 1.2 },
+                offPeak: { cacheMiss: 0.15, cacheHit: 0.003, output: 0.6 },
+              },
+              'glm-5.3': { billingMode: 'flat', input: 1.4, output: 4.4 },
+            },
+          },
+        },
+      },
+    },
+  }
+  const { runtime, clock } = makeRuntime(t, {
+    now: holidayPeak,
+    costMeter: { getState: async () => costState },
+  })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true })
+  await runtime.setSessionEnabled('s1', true)
+  assert.equal(runtime.state.settings.providers.includes('opencode-go'), true)
+
+  const { state, next } = counterNext()
+  const pending = runtime.intercept({
+    provider: 'opencode-go', model: 'deepseek-v4.1-flash', sessionId: 's1',
+    signal: new AbortController().signal,
+  }, next)[Symbol.asyncIterator]().next()
+  assert.equal(await isPending(pending), true)
+  assert.equal(state.calls, 0)
+  assert.equal(runtime.waiters.size, 1)
+
+  // A flat opencode-go model is not peak-billed even during the same window.
+  const flat = runtime.intercept({
+    provider: 'opencode-go', model: 'glm-5.3', sessionId: 's1',
+    signal: new AbortController().signal,
+  }, next)
+  for await (const _ of flat) {}
+  assert.equal(state.calls, 1)
+  assert.equal(runtime.waiters.size, 1)
+
+  const nextChange = runtime._nextWaitChangeAt(holidayPeak)
+  assert.ok(Math.abs(nextChange - Date.parse('2026-09-25T12:00:30+08:00')) <= 1000)
+  clock.now = Date.parse('2026-09-25T12:30:00+08:00')
+  runtime._recheckWaiters()
+  await pending
+  assert.equal(state.calls, 2)
+  assert.equal(runtime.waiters.size, 0)
+})
+
+test('session snapshot describes the policy of the most recent model route', async (t) => {
+  const holidayPeak = Date.parse('2026-09-25T10:00:00+08:00')
+  const costState = {
+    config: {
+      peakEnabled: true,
+      peakWindows: [{ start: 1, end: 4 }, { start: 6, end: 10 }],
+      peakHolidays: ['2026-09-25'],
+      peakEffectiveAt: '2026-08-17T00:00:00+08:00',
+      prices: {
+        providers: {
+          'opencode-go': {
+            models: {
+              'deepseek-v4.1-flash': { billingMode: 'utc-peak' },
+              'glm-5.3': { billingMode: 'flat' },
+            },
+          },
+        },
+      },
+    },
+  }
+  const route = { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }
+  const agents = {
+    get(id) {
+      return { session: { header: { id }, requestHeader: () => ({ config: route }) } }
+    },
+  }
+  const { runtime } = makeRuntime(t, {
+    now: holidayPeak,
+    costMeter: { getState: async () => costState },
+    agents,
+  })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true })
+  await runtime.setSessionEnabled('s1', true)
+
+  let snapshot = await runtime.sessionSnapshot('s1')
+  assert.equal(snapshot.policy.peakBilled, true)
+  assert.equal(snapshot.policy.phase, 'peak')
+  assert.equal(snapshot.policy.blockedNow, true)
+
+  route.model = 'glm-5.3'
+  snapshot = await runtime.sessionSnapshot('s1')
+  assert.equal(snapshot.policy.peakBilled, false)
+  assert.equal(snapshot.policy.blockedNow, false)
+})
+
+test('builtin rules and cost-meter fallback never gate opencode-go models', async (t) => {
+  const { runtime } = makeRuntime(t, { now: PEAK })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true })
+  await runtime.setSessionEnabled('s1', true)
+
+  // auto with no cost-meter falls back to the builtin DeepSeek schedule.
+  assert.equal(runtime.policy.source, 'builtin')
+  assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'deepseek-v4.1-flash'), false)
+  assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'glm-5.3'), false)
+  assert.equal(runtime._shouldHoldRoot('s1', 'deepseek-official', 'deepseek-flash'), true)
+
+  await runtime.updateSettings({ ruleSource: 'builtin' })
+  assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'deepseek-v4.1-flash'), false)
+  assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'glm-5.3'), false)
 })

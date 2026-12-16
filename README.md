@@ -31,11 +31,14 @@ dsh plugin --profile desktop add github:Hanged-1/dsh-offpeak
 
 闸门挂在 DSH 的 `llm/stream` 瀑布上，在适配器收到调用之前判断：
 
-- 只在 `provider` 是 `deepseek-official` 或 `deepseek-account` 时受管；其他路由不受影响。
+- 受管 `provider` 默认是 `deepseek-official`、`deepseek-account` 和 `opencode-go`；其他路由不受影响。`opencode-go` 内再按 dsh-cost-meter 的模型 `billingMode` 筛一层：`utc-peak` 的 DeepSeek 模型才拦，`flat` 的非峰谷模型照常放行。
+- 规则来源为“内置官方规则”，或“自动”读不到 dsh-cost-meter 而回退内置时，**不管理 `opencode-go`**：拿不到模型级的 `billingMode` 就无法区分哪些是 flat，不能套用 DeepSeek 官方日历。
 - 只有主开关和该会话的开关都开着，并且当前峰谷规则判定为峰时才等待。
 - 已经发出的流不打断，仍会正常完成；迟到的工具和本地任务也不归这个闸门管。
 - 等待中按停止会撤销等待，**不会补发**。关闭会话开关或全局总开关会立即放行该调用。
 - 等待只存在当前进程里。关闭 DSH 会丢失等待，下次需要重新发起；本版本没有持久化的“谷时任务队列”或“整轮停车”。
+
+`opencode-go` 的峰时是 UTC 周一至周五 01:00–04:00、06:00–10:00，对应北京时间 09:00–12:00、14:00–18:00；**它不套用中国大陆法定节假日**——即使内置官方规则把当天算作谷时，它的 DeepSeek 模型仍按峰价计费。这个差异来自 dsh-cost-meter 里对应模型的 `billingMode: utc-peak`；`billingMode: flat` 的 GLM、Kimi 等模型不受管。`utc-peak` 的窗口是固定 UTC 窗口，不继承费用插件里给 DeepSeek 全局设置的 `peakWindows` / `peakEffectiveAt`。
 
 峰时前 30 秒就停止放行新调用，谷时开始 30 秒后才放行，以减少本机时钟误差与请求传输造成的边界误判。切换时刻由同一个规则核心计算，界面只展示宿主返回的下一次变化时间。
 
@@ -58,11 +61,11 @@ dsh plugin --profile desktop add github:Hanged-1/dsh-offpeak
 规则来源为“自动”或“只使用 dsh-cost-meter”时，本插件通过 `ctx.get('costMeter').getState()` 的公开状态读取 `config`：
 
 - 使用它的 `peakEnabled`、`peakWindows`、`peakHolidays`、`peakEffectiveAt`；
-- 也尝试按实际 provider / 模型匹配 `config.prices.providers`、`providers.<id>.models`、`models` 与 `custom` 中同名字段；
+- 按实际 provider / 模型匹配 `config.prices.providers`、`providers.<id>.models`、`models` 与 `custom` 中的 `peakWindows`、`peakHolidays`、`peakSchedule` 与 `billingMode`：没有显式覆盖时 `utc-peak` 用固定 UTC 工作日窗口（不套用节假日和全局生效时间），`deepseek-peak` 使用官方口径，`flat` 表示该模型不按峰谷计费、在提供方允许列表内也会放行；
 - 不读费用账本、占额数据或凭据，也不直接导入它的内部文件；
 - 它关闭“启用峰谷计价”时，联动模式不会擅自拦截；规则会在后台约每分钟刷新，也可以打开设置页刷新。
 
-自动模式在费用插件缺失或读取出错时回退到内置规则，并在设置页标出。`dsh-cost-meter` 是可选依赖；没有它时内置规则仍可用。
+自动模式在费用插件缺失或读取出错时回退到内置规则，并在设置页标出。`dsh-cost-meter` 是可选依赖；没有它时内置规则仍可用于 DeepSeek 官方路由，但不会管理 `opencode-go`。
 
 ## 状态与故障
 
