@@ -15,6 +15,10 @@ export function mount(ctx, config = {}, deps = {}) {
   // retries and auxiliary calls. Withholding next() means no request is made.
   ctx.on('llm/stream', (options, next) => runtime.intercept(options, next))
   ctx.on('session/created', (session) => runtime.onSessionCreated(session))
+  // Turn parking is a separate, optional layer on top of the request gate.
+  // Rejecting a pre-step ends the turn as `blocked` so the agent becomes idle.
+  ctx.on('agent/pre-step', (payload, next) => runtime.preStep(payload, next), { prepend: true })
+  ctx.on('agent/created', ({ agent }) => runtime.onAgentCreated(agent))
   registerOffpeakCommand(ctx, runtime)
   registerOffpeakRoutes(ctx, runtime)
 

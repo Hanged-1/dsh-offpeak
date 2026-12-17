@@ -24,6 +24,8 @@ window.__ModuleLoader__.load({
       masterDesc: '总开关开启后，只有同时打开了本会话开关的会话受管。关闭会立即放行所有等待中的模型调用。',
       defaultTitle: '新会话默认开启',
       defaultDesc: '只影响之后新建的顶层会话。已有会话和用户单独设置过的开关不会被改写。',
+      turnParkingTitle: '峰时整轮停车',
+      turnParkingDesc: '开启后，峰时会等当前步骤安全结束，再在下个步骤入口停住整轮，界面回到空闲，谷时自动继续。关闭本项、总开关或会话开关会立即继续已停车的轮次。',
       sourceTitle: '峰谷规则来源',
       sourceDesc: '时段和节假日在这一个来源中决定。自动：优先使用 dsh-cost-meter，读不到时回退到内置官方规则。',
       sourceAuto: '自动：优先 dsh-cost-meter',
@@ -60,6 +62,10 @@ window.__ModuleLoader__.load({
       summaryOn: '峰停谷续：总开关开启',
       summaryDefault: '新会话默认开启',
       summaryDefaultOff: '新会话默认关闭',
+      parkedStatus: '已停车 · 等待至 ',
+      parkedStatusNoTime: '已停车 · 等待谷时',
+      parkedTitle: '峰时整轮已停车，下一次放行：',
+      parkedTotal: '已停车的轮次：',
       sessionSwitchLabel: '本会话峰停谷续开关',
       statusDisabled: '未开启',
       statusValley: '谷时 · 已开启',
@@ -103,6 +109,8 @@ window.__ModuleLoader__.load({
       masterDesc: 'When on, only sessions with their own switch on are gated. Turning it off releases all waiting model calls immediately.',
       defaultTitle: 'On by default for new sessions',
       defaultDesc: 'Affects top-level sessions created afterwards. Existing sessions and explicit choices are never rewritten.',
+      turnParkingTitle: 'Park the whole turn at peak',
+      turnParkingDesc: 'At peak, let the current step finish safely, then stop the turn at the next step boundary so the agent becomes idle; resume automatically off-peak. Turning off this setting, the master switch, or the session switch releases parked turns immediately.',
       sourceTitle: 'Peak schedule source',
       sourceDesc: 'One source decides the windows and holidays. Auto prefers dsh-cost-meter and falls back to the built-in official schedule when it cannot be read.',
       sourceAuto: 'Auto: prefer dsh-cost-meter',
@@ -139,6 +147,10 @@ window.__ModuleLoader__.load({
       summaryOn: 'Peak pause: master on',
       summaryDefault: 'New sessions default on',
       summaryDefaultOff: 'New sessions default off',
+      parkedStatus: 'Parked · until ',
+      parkedStatusNoTime: 'Parked · waiting for off-peak',
+      parkedTitle: 'Whole turn parked for peak; next release: ',
+      parkedTotal: 'Parked turns: ',
       sessionSwitchLabel: 'Peak pause for this session',
       statusDisabled: 'Off',
       statusValley: 'Off-peak · on',
@@ -294,7 +306,11 @@ window.__ModuleLoader__.load({
         return parts.join('\n')
       }
       parts.push(t('on'))
-      if (snapshot.policy?.peakBilled === false) parts.push(t('flatModel'))
+      if (snapshot.parking?.parked) {
+        parts.push(Number.isFinite(snapshot.policy?.nextChangeAt)
+          ? t('parkedTitle') + formatTime(snapshot.policy.nextChangeAt)
+          : t('parkedStatusNoTime'))
+      } else if (snapshot.policy?.peakBilled === false) parts.push(t('flatModel'))
       else if (snapshot.policy?.blockedNow) parts.push(t('waitingTitle') + formatTime(snapshot.policy.nextChangeAt))
       else if (snapshot.policy?.phase === 'peak') parts.push(t('peakWarmupTitle'))
       else if (snapshot.policy?.known) parts.push(t('valleyTitle'))
@@ -310,6 +326,13 @@ window.__ModuleLoader__.load({
       }
       if (!snapshot.enabled) return t('statusDisabled')
       const policy = snapshot.policy
+      if (snapshot.parking?.parked) {
+        let text = Number.isFinite(policy?.nextChangeAt)
+          ? t('parkedStatus') + formatTime(policy.nextChangeAt)
+          : t('parkedStatusNoTime')
+        if (snapshot.waiting > 0) text += t('statusSuffix') + String(snapshot.waiting) + t('waitingSuffix')
+        return text
+      }
       if (!policy || policy.status !== 'ok' || !policy.known) return t('statusUnavailable')
       let text
       if (policy.peakBilled === false) {
@@ -495,6 +518,13 @@ window.__ModuleLoader__.load({
           ]),
           h(Switch, { checked: s.defaultNewSession, disabled: busy, label: t('defaultTitle'), onChange: (value) => void update({ defaultNewSession: value }) }),
         ]),
+        h('div', { className: 'offp-setting', key: 'parking' }, [
+          h('div', { className: 'offp-setting-main' }, [
+            h('div', { className: 'offp-setting-title' }, t('turnParkingTitle')),
+            h('div', { className: 'offp-setting-desc' }, t('turnParkingDesc')),
+          ]),
+          h(Switch, { checked: s.turnParkingEnabled === true, disabled: busy, label: t('turnParkingTitle'), onChange: (value) => void update({ turnParkingEnabled: value }) }),
+        ]),
         h('div', { className: 'offp-setting', key: 'source' }, [
           h('div', { className: 'offp-setting-main' }, [
             h('div', { className: 'offp-setting-title' }, t('sourceTitle')),
@@ -517,6 +547,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'offp-status-title', key: 'title' }, t('statusTitle') + ' · ' + phaseText + ' · ' + blockingText),
           ...rows,
           h('div', { className: 'offp-status-row', key: 'waiting' }, t('waitingTotal') + String(data.waitingTotal)),
+          h('div', { className: 'offp-status-row', key: 'parked' }, t('parkedTotal') + String(data.parkedTotal ?? 0)),
           (actionError || poll.error) ? h('div', { className: 'offp-error', role: 'alert', key: 'error' }, actionError || poll.error) : null,
           notice ? h('div', { className: 'offp-status-row', role: 'status', key: 'notice' }, notice) : null,
           h('div', { className: 'offp-actions', key: 'actions' }, [

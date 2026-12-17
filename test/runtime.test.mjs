@@ -40,6 +40,35 @@ function counterNext() {
   return { state, next }
 }
 
+function makeAgent(sessionId, route = { provider: 'deepseek-official', model: 'deepseek-chat' }) {
+  const followups = []
+  const agent = {
+    id: sessionId,
+    status: 'idle',
+    options: route,
+    session: {
+      id: sessionId,
+      header: { id: sessionId, createdAt: Date.now(), origin: 'root' },
+      requestHeader: () => ({ config: route }),
+    },
+    model: { current: () => route },
+    followup(message) { followups.push(message) },
+    cancel() { throw new Error('safe-point parking must not cancel an active stream') },
+  }
+  return { agent, followups }
+}
+
+function preStepPayload(agent, { sessionId = agent.session.id, step = 1, messages = [], route } = {}) {
+  return {
+    agent,
+    messages,
+    turn: 1,
+    step,
+    signal: new AbortController().signal,
+    modelSelection: route ?? agent.model.current(),
+  }
+}
+
 async function isPending(promise) {
   let resolved = false
   promise.then(() => { resolved = true }, () => { resolved = true })
@@ -334,4 +363,132 @@ test('builtin rules and cost-meter fallback never gate opencode-go models', asyn
   await runtime.updateSettings({ ruleSource: 'builtin' })
   assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'deepseek-v4.1-flash'), false)
   assert.equal(runtime._shouldHoldRoot('s1', 'opencode-go', 'glm-5.3'), false)
+})
+
+test('a peak pre-step parks the whole turn, then replays its rejected user input at valley', async (t) => {
+  const { agent, followups } = makeAgent('s1')
+  const agents = { get: (id) => (id === 's1' ? agent : undefined), list: () => [agent] }
+  const { runtime, clock } = makeRuntime(t, { now: PEAK, agents })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true, ruleSource: 'builtin' })
+  await runtime.setSessionEnabled('s1', true)
+  assert.equal(runtime.state.settings.turnParkingEnabled, true)
+
+  const input = {
+    id: 'm1', role: 'user', content: [{ type: 'text', text: 'please continue the work' }], source: { kind: 'user' },
+  }
+  const next = async () => ({ kind: 'enter', messages: [input] })
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent, { messages: [input] }), next), { kind: 'reject' })
+  assert.equal(runtime.state.parking.s1.suspended, false)
+  assert.equal(runtime.state.parking.s1.deferred.length, 1)
+  assert.equal(followups.length, 0)
+  assert.equal((await runtime.sessionSnapshot('s1')).parking.parked, true)
+
+  clock.now = VALLEY
+  await runtime._reconcileParking('test')
+  assert.equal(followups.length, 1)
+  assert.deepEqual(followups[0].content, input.content)
+  assert.deepEqual(followups[0].source, input.source)
+  assert.notEqual(followups[0].id, input.id)
+  assert.equal(runtime.state.parking.s1, undefined)
+  assert.equal((await runtime.sessionSnapshot('s1')).parking.parked, false)
+})
+
+test('a mid-turn pre-step rejection is suspended and resumes with one continuation message', async (t) => {
+  const { agent, followups } = makeAgent('s1')
+  const agents = { get: (id) => (id === 's1' ? agent : undefined), list: () => [agent] }
+  const { runtime, clock } = makeRuntime(t, { now: PEAK, agents })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true, ruleSource: 'builtin' })
+  await runtime.setSessionEnabled('s1', true)
+
+  const steer = { id: 'm2', role: 'user', content: [{ type: 'text', text: 'new steer' }], source: { kind: 'user' } }
+  const next = async () => ({ kind: 'enter', messages: [] })
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent, { step: 2, messages: [steer] }), next), { kind: 'reject' })
+  assert.equal(runtime.state.parking.s1.suspended, true)
+  assert.equal(runtime.state.parking.s1.deferred.length, 1)
+  assert.equal(runtime.state.parking.s1.provider, 'deepseek-official')
+  assert.equal(followups.length, 0)
+
+  clock.now = VALLEY
+  await runtime._reconcileParking('test')
+  assert.equal(followups.length, 2)
+  assert.match(followups[0].content[0].text, /峰停谷续/)
+  assert.equal(followups[0].source.kind, 'plugin')
+  assert.deepEqual(followups[1].content, steer.content)
+  assert.equal(runtime.state.parking.s1, undefined)
+})
+
+test('parking passes through at valley, for flat routes, and when its switches are off', async (t) => {
+  const { agent } = makeAgent('s1')
+  const agents = { get: (id) => (id === 's1' ? agent : undefined), list: () => [agent] }
+  const { runtime, clock } = makeRuntime(t, { now: PEAK, agents })
+  await runtime.start()
+  await runtime.updateSettings({ masterEnabled: true, ruleSource: 'builtin' })
+  await runtime.setSessionEnabled('s1', true)
+  const next = async () => ({ kind: 'enter', messages: [] })
+
+  await runtime.updateSettings({ turnParkingEnabled: false })
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent), next), { kind: 'enter', messages: [] })
+  await runtime.updateSettings({ turnParkingEnabled: true })
+  await runtime.setSessionEnabled('s1', false)
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent), next), { kind: 'enter', messages: [] })
+  await runtime.setSessionEnabled('s1', true)
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent, { route: { provider: 'opencode-go', model: 'glm-5.3' } }), next), { kind: 'enter', messages: [] })
+  clock.now = VALLEY
+  assert.deepEqual(await runtime.preStep(preStepPayload(agent), next), { kind: 'enter', messages: [] })
+})
+
+test('turning the parking setting off, the master switch off, or the session switch off immediately resumes parked work', async (t) => {
+  for (const kind of ['turnParkingEnabled', 'masterEnabled', 'session']) {
+    const { agent, followups } = makeAgent('s1')
+    const agents = { get: (id) => (id === 's1' ? agent : undefined), list: () => [agent] }
+    const { runtime } = makeRuntime(t, { now: PEAK, agents })
+    await runtime.start()
+    await runtime.updateSettings({ masterEnabled: true, ruleSource: 'builtin' })
+    await runtime.setSessionEnabled('s1', true)
+    const next = async () => ({ kind: 'enter', messages: [] })
+    await runtime.preStep(preStepPayload(agent, { step: 2 }), next)
+    assert.equal(runtime.state.parking.s1.suspended, true)
+
+    if (kind === 'turnParkingEnabled') await runtime.updateSettings({ turnParkingEnabled: false })
+    else if (kind === 'masterEnabled') await runtime.updateSettings({ masterEnabled: false })
+    else await runtime.setSessionEnabled('s1', false)
+    assert.equal(followups.length, 1, kind)
+    assert.equal(runtime.state.parking.s1, undefined, kind)
+  }
+})
+
+test('parking state survives a restart and is released when the agent is adopted at valley', async (t) => {
+  const first = makeAgent('s1')
+  const firstAgents = { get: (id) => (id === 's1' ? first.agent : undefined), list: () => [first.agent] }
+  const a = makeRuntime(t, { now: PEAK, agents: firstAgents })
+  await a.runtime.start()
+  await a.runtime.updateSettings({ masterEnabled: true, ruleSource: 'builtin' })
+  await a.runtime.setSessionEnabled('s1', true)
+  const next = async () => ({ kind: 'enter', messages: [] })
+  await a.runtime.preStep(preStepPayload(first.agent, { step: 2 }), next)
+  const saved = JSON.parse(fs.readFileSync(a.file, 'utf8'))
+  assert.equal(saved.parking.s1.suspended, true)
+  a.runtime.dispose()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  const second = makeAgent('s1')
+  const live = new Map()
+  const secondAgents = { get: (id) => live.get(id), list: () => [...live.values()] }
+  const b = new OffpeakRuntime({
+    logger: { info() {}, warn() {}, error() {} },
+    get() {},
+    agents: secondAgents,
+  }, {}, { statePath: a.file, now: () => VALLEY })
+  t.after(() => b.dispose())
+  await b.start()
+  assert.equal(b.state.parking.s1.suspended, true)
+  live.set('s1', second.agent)
+  b.onAgentCreated(second.agent)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(second.followups.length, 1)
+  assert.equal(b.state.parking.s1, undefined)
+  await b._reconcileParking('test')
+  assert.equal(second.followups.length, 1)
 })
