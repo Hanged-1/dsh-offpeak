@@ -66,6 +66,10 @@ window.__ModuleLoader__.load({
       parkedStatusNoTime: '已停车 · 等待谷时',
       parkedTitle: '峰时整轮已停车，下一次放行：',
       parkedTotal: '已停车的轮次：',
+      parkedValleyRecovering: '谷时已到，正在恢复…',
+      parkedValleyError: '谷时已到，恢复失败，将自动重试',
+      parkedStatusRecovering: '谷时已到 · 正在恢复',
+      parkedStatusError: '谷时已到 · 恢复失败，将重试',
       sessionSwitchLabel: '本会话峰停谷续开关',
       statusDisabled: '未开启',
       statusValley: '谷时 · 已开启',
@@ -151,6 +155,10 @@ window.__ModuleLoader__.load({
       parkedStatusNoTime: 'Parked · waiting for off-peak',
       parkedTitle: 'Whole turn parked for peak; next release: ',
       parkedTotal: 'Parked turns: ',
+      parkedValleyRecovering: 'Off-peak reached; resuming…',
+      parkedValleyError: 'Off-peak reached; resume failed, will retry',
+      parkedStatusRecovering: 'Off-peak · resuming',
+      parkedStatusError: 'Off-peak · resume failed, retrying',
       sessionSwitchLabel: 'Peak pause for this session',
       statusDisabled: 'Off',
       statusValley: 'Off-peak · on',
@@ -307,9 +315,16 @@ window.__ModuleLoader__.load({
       }
       parts.push(t('on'))
       if (snapshot.parking?.parked) {
-        parts.push(Number.isFinite(snapshot.policy?.nextChangeAt)
-          ? t('parkedTitle') + formatTime(snapshot.policy.nextChangeAt)
-          : t('parkedStatusNoTime'))
+        const parking = snapshot.parking
+        if (parking.blockedNow && Number.isFinite(parking.releaseAt)) {
+          parts.push(t('parkedTitle') + formatTime(parking.releaseAt))
+        } else if (parking.blockedNow) {
+          parts.push(t('parkedStatusNoTime'))
+        } else if (parking.state === 'error') {
+          parts.push(t('parkedValleyError'))
+        } else {
+          parts.push(t('parkedValleyRecovering'))
+        }
       } else if (snapshot.policy?.peakBilled === false) parts.push(t('flatModel'))
       else if (snapshot.policy?.blockedNow) parts.push(t('waitingTitle') + formatTime(snapshot.policy.nextChangeAt))
       else if (snapshot.policy?.phase === 'peak') parts.push(t('peakWarmupTitle'))
@@ -327,9 +342,17 @@ window.__ModuleLoader__.load({
       if (!snapshot.enabled) return t('statusDisabled')
       const policy = snapshot.policy
       if (snapshot.parking?.parked) {
-        let text = Number.isFinite(policy?.nextChangeAt)
-          ? t('parkedStatus') + formatTime(policy.nextChangeAt)
-          : t('parkedStatusNoTime')
+        const parking = snapshot.parking
+        let text
+        if (parking.blockedNow && Number.isFinite(parking.releaseAt)) {
+          text = t('parkedStatus') + formatTime(parking.releaseAt)
+        } else if (parking.blockedNow) {
+          text = t('parkedStatusNoTime')
+        } else if (parking.state === 'error') {
+          text = t('parkedStatusError')
+        } else {
+          text = t('parkedStatusRecovering')
+        }
         if (snapshot.waiting > 0) text += t('statusSuffix') + String(snapshot.waiting) + t('waitingSuffix')
         return text
       }
@@ -586,6 +609,8 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'locale'],
+      // Pure display helpers, exposed for the Node-side client regression test.
+      __test: { titleFor, sessionStatusText },
       apply(ctx) {
         ctx.effect(() => {
           const style = document.createElement('style')

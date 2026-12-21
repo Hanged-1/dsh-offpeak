@@ -19,6 +19,7 @@ export function mount(ctx, config = {}, deps = {}) {
   // Rejecting a pre-step ends the turn as `blocked` so the agent becomes idle.
   ctx.on('agent/pre-step', (payload, next) => runtime.preStep(payload, next), { prepend: true })
   ctx.on('agent/created', ({ agent }) => runtime.onAgentCreated(agent))
+  ctx.on('agent/status', (payload) => runtime.onAgentStatus(payload))
   registerOffpeakCommand(ctx, runtime)
   registerOffpeakRoutes(ctx, runtime)
 

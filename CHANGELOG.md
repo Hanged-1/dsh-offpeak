@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.1] - 2026-12-22
+
+### Fixed
+
+- 峰时整轮停车在 DSH 重启后仍能在谷时续跑：没有 live agent 时通过 `sessionController.resolveAgent()` 恢复冷会话，不再只依赖内存定时器。
+- 谷时残留的停车项立即恢复，不再被安排到下一个峰时开始时间；暂时拿不到服务或恢复失败时每 30 秒重试并保留记录。
+- 边界触发时若 agent 正在跑另一个轮次，改为等 `agent/status` 回到 `idle`（并以 `whenIdle()` 兜底）后再续跑；并发触发使用 per-session claim，续跑提示和暂存输入只投递一次。
+- 停车恢复优先按 live agent 的实际路由重新判断，切换到 `flat` 或不受管的模型时立即释放。
+- 会话状态新增 `parking.blockedNow` / `parking.releaseAt` / `parking.state`；界面只在确实被峰时挡住时显示“等待至…”，谷时残留显示“谷时已到，正在恢复…”，恢复失败显示重试提示。
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
