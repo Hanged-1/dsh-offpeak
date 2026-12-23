@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2] - 2026-12-23
+
+### Changed
+
+- 兼容 DSH 0.4.0-alpha.1：把 `engines.dsh` 从 `^0.3.0-rc.2` 扩到 `^0.3.0-rc.2 || ^0.4.0-alpha.1`，避免升级后因为 DSH 兼容性检查拒绝而无法加载；0.3.0-rc.5 也仍由原范围覆盖。
+- 对照 0.4.0-alpha.1 升级指南确认：监听器已使用 `EventOptions` 的 `{ prepend: true }` 写法（不是被移除的布尔值简写），也没有使用已移除的 `agentCarrier`、`agent/request-error`、`parentAgentOptionsForDelegation` 等接口。`agent/pre-step`、`agent/created`、`agent/status`、`session/created`、`llm/stream` 的事件签名，以及 `sessionController.resolveAgent`、slot、command、webServer 的用法均未变化。
+
 ## [0.2.1] - 2026-12-22
 
 ### Fixed

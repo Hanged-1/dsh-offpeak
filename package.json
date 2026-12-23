@@ -1,6 +1,6 @@
 {
   "name": "dsh-offpeak",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "峰停谷续：按会话控制只在 DeepSeek 谷时发出模型请求，峰时等待、谷时自动继续。",
   "type": "module",
@@ -24,7 +24,7 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.2 || ^0.4.0-alpha.1"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"

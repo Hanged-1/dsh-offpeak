@@ -4,6 +4,8 @@
 
 更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
+兼容 DSH 0.3.0-rc.2 及以上的 0.3.0 系列，以及 0.4.0-alpha.1；安装时的兼容检查以 `package.json` 的 `engines.dsh` 为准。
+
 ## 安装与入口
 
 把 `https://github.com/Hanged-1/dsh-offpeak` 作为插件源安装到自己的 DSH profile 并启用。命令行安装示例（profile 名按你的环境替换）：
